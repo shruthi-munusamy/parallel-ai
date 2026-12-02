@@ -508,8 +508,9 @@ The stance detector has a real, measured accuracy number as of 2026-09-23:
 **86.9% accuracy, 0.838 macro F1** on 1000 held-out FEVER+VitaminC examples
 (REFUTES 0.870, NOT ENOUGH INFO 0.717, SUPPORTS 0.927), fine-tuned on
 Northeastern's Explorer SLURM cluster (Tesla V100), stopped early by
-`EarlyStoppingCallback` around epoch 1.2 of 3. This satisfies (1) below. It
-is **not yet a defensible end-to-end benchmark number**, which requires:
+`EarlyStoppingCallback` around epoch 1.2 of 3. On its own that is a
+classifier number, not an end-to-end one; the three pieces a defensible
+benchmark needs are:
 
 1. ~~FEVER or VitaminC dev-set evaluation of the stance detector, per class.~~
    Done — see above.
@@ -517,9 +518,12 @@ is **not yet a defensible end-to-end benchmark number**, which requires:
    Also measured: the zero-shot fallback checkpoint scores 57.9% accuracy on
    the same held-out slice, so fine-tuning is a +29-point improvement, not
    noise.
-3. End-to-end verdict accuracy against published fact-checker rulings
+3. ~~End-to-end verdict accuracy against published fact-checker rulings
    (PolitiFact, Snopes), which measures the *pipeline*, not just the
-   classifier. **Not done.** The 8/10 in the README is still a regression
+   classifier.~~ Done 2026-10-01 against PolitiFact rulings via LIAR — see
+   §12. On a matched 36-claim subset, accuracy on directional verdicts went
+   27% → 63% after the §12.1 fix, at 44% coverage; n is still modest.
+   Separately, the 8/10 in the README is still a regression
    check on ten claims whose expected verdicts are the author's reading of
    the evidence, against a corpus the author wrote — it detects breakage, not
    accuracy, and should not be quoted as one.
