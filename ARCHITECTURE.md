@@ -40,7 +40,7 @@ verdict.
     └─────────────────┬──────────────────┘
     ┌─────────────────▼──────────────────┐
     │ 2. SearchService                   │  asyncio.gather over sub-queries
-    │    Tavily, offline fallback        │  dedup by URL, first-seen order
+    │    Tavily, offline fallback        │  round-robin merge, dedup by URL
     └─────────────────┬──────────────────┘
     ┌─────────────────▼──────────────────┐
     │ 3. EvidenceRetriever               │  bounded-concurrency page fetch
@@ -124,9 +124,19 @@ quality.
 
 ## 4. Search
 
-Sub-queries run concurrently via `asyncio.gather` and merge by URL, preserving
-first-seen order. Sequential search would multiply the stage's latency by the
-number of sub-queries (~6×) for no benefit, since the queries are independent.
+Sub-queries run concurrently via `asyncio.gather`. Sequential search would
+multiply the stage's latency by the number of sub-queries (~6×) for no benefit,
+since the queries are independent.
+
+Results merge **round-robin**: each round takes every query's next result whose
+URL is not already in the list, and the caller then truncates to
+`max_sources`. An earlier version merged in first-seen order, so with 6 queries
+× 5 results cut to 10 sources, the literal claim and the first decomposed
+query filled every slot and the refutation-seeking queries ("... debunked",
+"... fact check") rarely contributed — undoing the point of decomposition.
+Round-robin gives each query one of the first six slots. It is type-agnostic,
+which matters because LLM-generated queries carry no supporting/refuting
+label. `test_search_many_gives_every_query_a_share` fails on the old merge.
 
 `TavilyClient.search` is synchronous. Calling it directly inside `async def`
 would stall the event loop for the whole round trip and serialize the very

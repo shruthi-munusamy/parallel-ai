@@ -255,6 +255,44 @@ class TestSearchService:
         urls = [r["url"] for r in results]
         assert len(urls) == len(set(urls))
 
+    @staticmethod
+    def _stub_results(service, monkeypatch, results_by_query):
+        async def fake_search(query, max_results=10):
+            return [{"url": u, "title": u, "snippet": "", "date": None}
+                    for u in results_by_query[query][:max_results]]
+        monkeypatch.setattr(service, "search", fake_search)
+
+    async def test_search_many_gives_every_query_a_share(self, monkeypatch):
+        """
+        Regression test. A first-seen merge truncated to 10 sources kept only
+        the first two queries' results, dropping the refutation-seeking ones.
+        """
+        service = SearchService(api_key="")
+        queries = ["claim", "evidence supporting", "evidence against",
+                   "systematic review", "debunked", "fact check"]
+        self._stub_results(service, monkeypatch,
+                           {q: [f"https://{q.replace(' ', '-')}.example/{i}" for i in range(5)] for q in queries})
+
+        kept = (await service.search_many(queries, 5))[:10]
+        hosts = {r["url"].split("/")[2] for r in kept}
+        assert "debunked.example" in hosts
+        assert "fact-check.example" in hosts
+        # The first round is one result from each query, in query order.
+        assert [r["url"].split("/")[2] for r in kept[:6]] == [
+            f"{q.replace(' ', '-')}.example" for q in queries
+        ]
+
+    async def test_search_many_skips_duplicates_within_a_round(self, monkeypatch):
+        """A query whose top result was already taken contributes its next one."""
+        service = SearchService(api_key="")
+        self._stub_results(service, monkeypatch, {
+            "a": ["https://shared.example/1", "https://a.example/2"],
+            "b": ["https://shared.example/1", "https://b.example/2"],
+        })
+        urls = [r["url"] for r in await service.search_many(["a", "b"], 5)]
+        assert urls[:2] == ["https://shared.example/1", "https://b.example/2"]
+        assert sorted(urls) == sorted(set(urls))
+
     async def test_search_many_empty(self):
         assert await SearchService(api_key="").search_many([], 5) == []
 

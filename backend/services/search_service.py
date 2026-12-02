@@ -71,7 +71,15 @@ class SearchService:
         ]
 
     async def search_many(self, queries: list[str], max_results: int = 5) -> list[dict]:
-        """Run queries concurrently and merge, deduplicating by URL in first-seen order."""
+        """
+        Run queries concurrently and merge round-robin, deduplicating by URL.
+
+        Each round takes every query's next not-yet-seen result, so when the
+        caller truncates, each query has a share of the kept results. Merging
+        in first-seen order let the first one or two queries fill every slot,
+        and the refutation-seeking queries later in the list rarely
+        contributed.
+        """
         if not queries:
             return []
 
@@ -80,15 +88,21 @@ class SearchService:
             return_exceptions=True,
         )
 
-        merged: list[dict] = []
-        seen: set[str] = set()
+        pending: list[list[dict]] = []
         for query, batch in zip(queries, batches):
             if isinstance(batch, BaseException):
                 logger.warning("Sub-query %r failed: %s", query, batch)
                 continue
-            for result in batch:
-                url = result["url"]
-                if url not in seen:
-                    seen.add(url)
-                    merged.append(result)
+            pending.append(list(batch))
+
+        merged: list[dict] = []
+        seen: set[str] = set()
+        while any(pending):
+            for batch in pending:
+                while batch:
+                    result = batch.pop(0)
+                    if result["url"] not in seen:
+                        seen.add(result["url"])
+                        merged.append(result)
+                        break
         return merged
