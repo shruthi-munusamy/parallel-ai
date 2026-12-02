@@ -335,7 +335,18 @@ confident verdict.
 
 ### 7.1 Credibility as a weight
 
-Per passage: `weight_i = stance_confidence_i × credibility_i`, summed per stance.
+Per source: `weight_i = stance_confidence_i × credibility_i × recency_i` (§7.4),
+summed per stance.
+
+**One vote per source.** Retrieval keeps up to `PASSAGES_PER_SOURCE` (3)
+passages per page, and an earlier version let each of them vote, so one page
+could count three times. `one_vote_per_source` groups passages by URL (the
+identifier search already deduplicates on) and keeps one: the strongest
+directional passage, or the strongest neutral one if none took a side, the
+same max rule that folds sentences into a passage (§6.3). Grouping by URL
+rather than domain keeps two different articles from one outlet as two
+sources. `test_source_with_three_passages_counts_once` gives MIXED under the
+old counting and REFUTED under the new.
 
 Most NLI fact-checkers gate on credibility instead ("drop below 0.5"). That
 discards signal and behaves erratically at the threshold. Weighting is strictly

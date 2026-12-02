@@ -3,7 +3,7 @@ Credibility-weighted evidence aggregation.
 
 Credibility is a multiplier on evidence weight rather than a filter, so a
 credible source disagreeing with a claim outweighs a weak one agreeing with it.
-Per passage i:
+Each source votes once (see one_vote_per_source). Per source vote i:
 
     w_i = stance_confidence_i * credibility_i * recency_i
 
@@ -64,6 +64,39 @@ def recency_weight(date_str: str | None, now: datetime | None = None) -> float:
     return max(decay, TEMPORAL_MIN_WEIGHT)
 
 
+def _weight(e: dict) -> float:
+    return (
+        float(e.get("stance_confidence", 0.0))
+        * float(e.get("credibility_score", 0.5))
+        * recency_weight(e.get("date"))
+    )
+
+
+def one_vote_per_source(evidence: list[dict]) -> list[dict]:
+    """
+    Collapse passages to one per source URL.
+
+    The retriever returns up to PASSAGES_PER_SOURCE passages per page, and
+    counting each would let one page vote that many times. A source's vote is
+    its strongest directional passage, or its strongest neutral one if none
+    took a side, mirroring how sentences fold into a passage. Passages with no
+    URL cannot be matched to a source and each count on their own.
+    """
+    by_source: dict[str, list[dict]] = {}
+    votes: list[dict] = []
+    for e in evidence:
+        url = e.get("source_url")
+        if url:
+            by_source.setdefault(url, []).append(e)
+        else:
+            votes.append(e)
+
+    for passages in by_source.values():
+        directional = [p for p in passages if p.get("stance") in ("SUPPORTS", "REFUTES")]
+        votes.append(max(directional or passages, key=_weight))
+    return votes
+
+
 def _empty_result(summary: str) -> dict:
     return {
         "verdict": "INSUFFICIENT",
@@ -83,18 +116,14 @@ class EvidenceSynthesizer:
 
         # UNRELATED passages were below the stance detector's confidence floor;
         # they carry no information and must not dilute the ratios.
-        relevant = [e for e in evidence if e.get("stance") != "UNRELATED"]
+        relevant = one_vote_per_source(
+            [e for e in evidence if e.get("stance") != "UNRELATED"]
+        )
         if not relevant:
             return _empty_result("Retrieved sources do not address this claim.")
 
         def mass(stance: str) -> float:
-            return sum(
-                float(e.get("stance_confidence", 0.0))
-                * float(e.get("credibility_score", 0.5))
-                * recency_weight(e.get("date"))
-                for e in relevant
-                if e.get("stance") == stance
-            )
+            return sum(_weight(e) for e in relevant if e.get("stance") == stance)
 
         support_mass = mass("SUPPORTS")
         refute_mass = mass("REFUTES")
@@ -182,7 +211,7 @@ class EvidenceSynthesizer:
         uncertainty: float,
     ) -> str:
         counts = (
-            f"{n_support} passage(s) support, {n_refute} refute, {n_neutral} neutral"
+            f"{n_support} source(s) support, {n_refute} refute, {n_neutral} neutral"
         )
         explanations = {
             "SUPPORTED": "Credibility-weighted evidence favours the claim.",

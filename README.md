@@ -112,11 +112,13 @@ MAX_TRAIN_SAMPLES=200 MAX_VAL_SAMPLES=60 TRAIN_EPOCHS=1 EVAL_STEPS=3 \
 
 **A fine-tuned encoder for stance, an LLM for queries.** Stance detection is a 3-way classification that runs dozens of times per claim. A fine-tuned encoder is faster and cheaper per call, returns a probability distribution that can be thresholded and calibrated, and cannot fabricate a citation. Query decomposition is open-ended generation that runs once per claim and has no labeled data, which makes it a suitable task for an LLM.
 
-**Credibility as a weight, not a filter.** Many fact-checking systems discard sources below a credibility cutoff. This discards evidence and produces unstable results near the cutoff. In this system, credibility multiplies each passage's weight instead:
+**Credibility as a weight, not a filter.** Many fact-checking systems discard sources below a credibility cutoff. This discards evidence and produces unstable results near the cutoff. In this system, credibility multiplies each source's weight instead:
 
 ```
 weight_i = stance_confidence_i × credibility_i × recency_i
 ```
+
+Each source votes once, with its strongest directional passage, even though retrieval keeps up to three passages per page.
 
 A PubMed paper refuting at 0.60 confidence (0.95 × 0.60 = **0.57**) outweighs a blog supporting at 0.85 (0.35 × 0.85 = **0.30**). Averaging confidence alone would return the opposite verdict. `tests/test_synthesizer.py` tests this case directly.
 
