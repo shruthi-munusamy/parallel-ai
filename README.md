@@ -21,14 +21,31 @@ REFUTES  conf 0.79  cred 0.92  thelancet.com
 
 ## Results
 
+**Headline: the fine-tuned stance model scores 90.7% accuracy (macro-F1 0.873) on 55,197 held-out VitaminC test examples**, a split never used in training or checkpoint selection. On VitaminC validation it scores 89.6% (0.858), so picking the checkpoint on validation did not inflate the number.
+
 | | Result |
 |---|---|
-| Stance model, FEVER + VitaminC **validation** (81,263 examples; also used for early stopping) | **86.9%** accuracy, **0.838** macro-F1 |
-| Stance model, VitaminC **test** (55,197 examples, never seen in training or checkpoint selection) | **90.7%** accuracy, **0.873** macro-F1 (VitaminC validation, for comparison: 89.6%, 0.858) |
+| **Stance model, held-out test**: VitaminC test, 55,197 examples | **90.7%** accuracy, **0.873** macro-F1 (VitaminC validation, for comparison: 89.6%, 0.858) |
+| Stance model, FEVER + VitaminC validation (81,263 examples; also used for early stopping) | 86.9% accuracy, 0.838 macro-F1 |
 | Calibration (expected calibration error), held out | 0.037 → **0.009** after temperature scaling (VitaminC test; 0.049 → 0.021 on the fit set) |
-| End-to-end accuracy on LIAR claims given a verdict (36 claims, rule-based query decomposition) | 27% → **63%** after fixing a prediction bias, with coverage 61% → 44% (measured Oct 1, 2026) |
-| Same 36 claims re-run Dec 1, 2026 | **42%** with the same code; **31%** after adding round-robin search merge and one vote per source, with coverage 81% ([details](ARCHITECTURE.md#122-december-re-run-the-63-did-not-hold-and-two-later-fixes-made-it-worse)) |
+| End-to-end accuracy on LIAR (PolitiFact) claims | Single dated runs on 36 claims; see the table below |
 | Mean latency, 10 demo claims (CPU, offline corpus) | **1.78 s** (p95 3.37 s) |
+
+**End-to-end LIAR runs.** Each row is one run on one day against the live web, on the same 36 claims (`--n 40 --seed 0`), with rule-based query decomposition. Accuracy counts only claims that received a verdict; abstentions are `INSUFFICIENT`.
+
+| Date | Code | Correct | Wrong | Abstained | Accuracy on verdicts |
+|---|---|---|---|---|---|
+| Oct 1, 2026 | before the bias fix | 6 | 16 | 14 | 27% |
+| Oct 1, 2026 | after the bias fix | 10 | 6 | 20 | 63% |
+| Dec 1, 2026 | same code as the row above | 8 | 11 | 17 | 42% |
+| Dec 1, 2026 | + round-robin merge + one vote per source | 9 | 20 | 7 | 31% |
+| Dec 2, 2026 * | main (no December fixes) | 4 | 10 | 17 | 29% |
+| Dec 2, 2026 * | + round-robin merge only | 5 | 11 | 15 | 31% |
+| Dec 2, 2026 * | + one vote per source only | 8 | 13 | 10 | 38% |
+
+\* 31 claims: the search API's usage limit cut off the last 4–5 claims, so all three Dec 2 runs are compared on the 31 claims each searched in full.
+
+The October 27% → 63% is a record of that day's run. The same code scored 42% two months later because the live web had changed: search returned different pages, and the pages had changed. Between Dec 1 and Dec 2 the same code changed its verdict on 7 of 31 claims. With 14 to 29 verdicts per run, differences of a few claims are within that noise, so neither December fix has a measurable effect on accuracy yet. One vote per source does consistently cut abstentions. Nothing was tuned on these claims. Details in [ARCHITECTURE.md §12](ARCHITECTURE.md#12-end-to-end-evaluation-against-liar).
 
 ## Quick start
 
@@ -101,7 +118,7 @@ The rationale for each stage is documented in [ARCHITECTURE.md](ARCHITECTURE.md)
 
 I changed the stance detector to score each sentence separately and take the strongest directional sentence as the passage's stance. Averaging was rejected because neutral background sentences would outweigh the single sentence that carries the evidence. On the ten demo claims, before fine-tuning or calibration, this change raised agreement from 4/10 to 8/10. It also makes every verdict explainable, because the deciding sentence is returned as `stance_sentence` and displayed in the UI.
 
-**The full pipeline was biased toward one verdict.** The stance model performed well on its own benchmark, but evaluating the complete system on 36 claims from the LIAR benchmark revealed a strong bias toward one verdict: only 27% of the claims that received a verdict were classified correctly (6 of 22). The cause was that articles debunking a false claim also restate it, and sentence-level scoring read those restatements as support; the fix reserves retrieval slots for passages containing fact-check ruling language and excludes sentences that attribute or quote the claim from the stance vote. After these changes, accuracy on claims given a verdict rose to 63% (10 of 16). Coverage fell from 61% to 44%, because borderline claims that previously received a confident but incorrect verdict now return `INSUFFICIENT`. Both runs used rule-based query decomposition. A re-run of the same 36 claims on Dec 1, 2026 with unchanged code scored 42% (8 of 19), so the 63% is one day's measurement on a small sample rather than a stable figure; two later changes (round-robin search merge, one vote per source) lowered it to 31% (9 of 29) by removing abstentions. See ARCHITECTURE.md §12.2. To reproduce the evaluation, download LIAR using the instructions in `data/liar/README`.
+**The full pipeline was biased toward one verdict.** The stance model performed well on its own benchmark, but evaluating the complete system on 36 claims from the LIAR benchmark revealed a strong bias toward one verdict: only 27% of the claims that received a verdict were classified correctly (6 of 22). The cause was that articles debunking a false claim also restate it, and sentence-level scoring read those restatements as support; the fix reserves retrieval slots for passages containing fact-check ruling language and excludes sentences that attribute or quote the claim from the stance vote. After these changes, accuracy on claims given a verdict rose to 63% (10 of 16). Coverage fell from 61% to 44%, because borderline claims that previously received a confident but incorrect verdict now return `INSUFFICIENT`. Both runs used rule-based query decomposition. These were single runs on one day. A re-run of the same 36 claims on Dec 1, 2026 with unchanged code scored 42% (8 of 19), because the live web had changed; see the LIAR table under Results. To reproduce the evaluation, download LIAR using the instructions in `data/liar/README`.
 
 **Training failures detected before cluster runs.** Before every long cluster run, I train for one epoch on a small subset of the data. This check detected three dependency and API incompatibilities and a silent float16 error that produced NaN loss, each before it could consume hours of cluster time:
 
