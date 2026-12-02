@@ -543,7 +543,8 @@ benchmark needs are:
    (PolitiFact, Snopes), which measures the *pipeline*, not just the
    classifier.~~ Done 2026-10-01 against PolitiFact rulings via LIAR — see
    §12. On a matched 36-claim subset, accuracy on directional verdicts went
-   27% → 63% after the §12.1 fix, at 44% coverage; n is still modest.
+   27% → 63% after the §12.1 fix, at 44% coverage (measured 2026-10-01; n is
+   still modest). A December re-run did not reproduce it — see §12.2.
    Separately, the 8/10 in the README is still a regression
    check on ten claims whose expected verdicts are the author's reading of
    the evidence, against a corpus the author wrote — it detects breakage, not
@@ -587,7 +588,8 @@ rest `INSUFFICIENT`), with a specific, diagnosed SUPPORTED bias, not just
 noise. ~~Fix the diagnosed bias (retrieval ranks by claim-similarity only, so
 a fact-check's own ruling loses to a passage that merely restates the
 claim).~~ Done same day — see §12.1: accuracy on a matched 36-claim subset
-rose 27% → 63%, trading some coverage (61% → 44%) for it. Finishing the
+rose 27% → 63%, trading some coverage (61% → 44%) for it (2026-10-01; the
+December re-run in §12.2 got 42% with the same code). Finishing the
 classifier was the easy half; evaluating and then fixing the whole assembled
 system was the hard half, and neither step would have been possible without
 the other — the classifier-only benchmark could never have shown this bug,
@@ -749,3 +751,44 @@ the bias is fully solved.
 Full per-claim results, both runs: `data/liar/eval_results_test_n100_seed0.json`
 (before) and `data/liar/eval_results_test_n40_seed0_postfix.json` (after,
 same 36-claim prefix).
+
+### 12.2 December re-run: the 63% did not hold, and two later fixes made it worse
+
+On 2026-12-01 the same 36 claims (`--n 40 --seed 0`, IDs verified identical)
+were re-run twice, at the same time and under the same conditions: rule-based
+query decomposition as in October, live Tavily search, and page-fetch success
+of 69% and 70%. One run used the code exactly as it stood after §12.1. The
+other added two changes made to address design weaknesses: a round-robin
+search merge (§4) and one vote per source (§7.1).
+
+| | Oct 1, §12.1 code | Dec 1, same code | Dec 1, + round-robin + one vote per source |
+|---|---|---|---|
+| Correct | 10 | 8 | 9 |
+| Wrong | 6 | 11 | 20 |
+| Abstained (INSUFFICIENT) | 20 | 17 | 7 |
+| Coverage | 44% | 53% | 81% |
+| Accuracy on directional | 62.5% | 42.1% | 31.0% |
+
+Two findings, reported as measured and not tuned:
+
+1. **The October 63% does not reproduce with unchanged code.** The only
+   thing that changed between the first two columns is the live web: search
+   results and page contents are two months newer. On 16 to 19 directional
+   verdicts that swing is within what small samples allow (a 95% interval on
+   10/16 runs from about 39% to 82%), which is the point: the 27% → 63%
+   figure is one measurement from one day, not a stable property of the
+   system.
+2. **The two fixes lowered accuracy.** Against the same-day baseline, correct
+   verdicts went 8 → 9 and wrong ones 11 → 20, because the system stopped
+   abstaining: INSUFFICIENT fell from 17 to 7. The likely mechanism, not yet
+   isolated: one vote per source keeps a source's strongest *directional*
+   passage, so a page with one directional sentence and two neutral ones no
+   longer contributes neutral mass, the contested share clears the 20%
+   abstention floor more often, and borderline claims get a verdict instead
+   of INSUFFICIENT. REFUTED claims called MIXED rose from 2 to 7, consistent
+   with the round-robin merge pulling in more sources from opposite sides.
+   Running the eval with each change alone would separate the two.
+
+Per-claim results: `data/liar/eval_results_test_n40_seed0_dec2026_prefix.json`
+and `data/liar/eval_results_test_n40_seed0_dec2026_postfix.json`.
+
