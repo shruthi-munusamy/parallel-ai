@@ -25,7 +25,7 @@ REFUTES  conf 0.79  cred 0.92  thelancet.com
 |---|---|
 | Stance model, FEVER + VitaminC **validation** (81,263 examples; also used for early stopping) | **86.9%** accuracy, **0.838** macro-F1 |
 | Stance model, VitaminC **test** (55,197 examples, never seen in training or checkpoint selection) | **90.7%** accuracy, **0.873** macro-F1 (VitaminC validation, for comparison: 89.6%, 0.858) |
-| Calibration (expected calibration error) | 0.049 → **0.021** after temperature scaling |
+| Calibration (expected calibration error), held out | 0.037 → **0.009** after temperature scaling (VitaminC test; 0.049 → 0.021 on the fit set) |
 | End-to-end accuracy on LIAR claims given a verdict (36 claims, rule-based query decomposition) | 27% → **63%** after fixing a prediction bias, with coverage 61% → 44% (measured Oct 1, 2026) |
 | Same 36 claims re-run Dec 1, 2026 | **42%** with the same code; **31%** after adding round-robin search merge and one vote per source, with coverage 81% ([details](ARCHITECTURE.md#122-december-re-run-the-63-did-not-hold-and-two-later-fixes-made-it-worse)) |
 | Mean latency, 10 demo claims (CPU, offline corpus) | **1.78 s** (p95 3.37 s) |
@@ -130,13 +130,16 @@ A PubMed paper refuting at 0.60 confidence (0.95 × 0.60 = **0.57**) outweighs a
 
 **Model uncertainty.** Each prediction runs `MC_SAMPLES` forward passes with dropout enabled, and the spread across them is reported as `uncertainty`, separately from `confidence`. A neutral prediction and an uncertain prediction are different outcomes, and the response distinguishes between them. Uncertainty reduces the final verdict confidence by at most 50%, so model instability cannot override a clear majority of evidence. `MC_SAMPLES` is the main latency setting, and its cost grows linearly.
 
-**Calibration.** Softmax confidence tends to be overconfident. `backend/training/calibrate_temperature.py` fits a single temperature (Guo et al., 2017) on 1,000 held-out FEVER + VitaminC examples. Dividing the logits by this temperature reduces overconfidence without changing the predicted class.
+**Calibration.** Softmax confidence tends to be overconfident. `backend/training/calibrate_temperature.py` fits a single temperature (Guo et al., 2017) on 1,000 FEVER + VitaminC validation examples and scores it on a separate set, the 55,197-example VitaminC test split. Dividing the logits by this temperature reduces overconfidence without changing the predicted class.
 
-| | Before | After |
+| Expected calibration error (15 bins) | Before (T = 1) | After (T = 1.49) |
 |---|---|---|
-| Expected calibration error | 0.049 | 0.021 |
+| Fit set: 1,000 validation examples (in-sample) | 0.049 | 0.021 |
+| **Held out: VitaminC test, 55,197 examples** | **0.037** | **0.009** |
 
-The zero-shot checkpoint measured 0.387 → 0.078 on the same test, so fine-tuning alone substantially improved calibration before any temperature scaling. The fitted value, `STANCE_TEMPERATURE=1.49`, is set in `.env` and applies only to the current checkpoint. It must be refitted whenever the checkpoint changes.
+The held-out set's negative log-likelihood also falls, 0.286 → 0.266. The 0.049 → 0.021 figure quoted before December 2026 was measured on the same examples the temperature was fitted to; the held-out result confirms the improvement. One caveat: the held-out set is VitaminC only, so calibration on FEVER-style or live web passages is not separately measured.
+
+The zero-shot checkpoint measured 0.387 → 0.078 on the earlier, in-sample test, so fine-tuning alone substantially improved calibration before any temperature scaling. The fitted value, `STANCE_TEMPERATURE=1.49`, is set in `.env` and applies only to the current checkpoint. It must be refitted whenever the checkpoint changes.
 
 ## Measured performance
 

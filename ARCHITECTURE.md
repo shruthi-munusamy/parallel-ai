@@ -611,7 +611,10 @@ validate the fix against.
 calibrated probability.~~ Done 2026-09-19 for the zero-shot fallback
 checkpoint, then redone 2026-09-23 against the fine-tuned checkpoint (ECE
 0.049 → 0.021 — better calibrated out of the box than the fallback model was
-even after scaling; see README's Calibration section). Must be re-run again
+even after scaling; see README's Calibration section). That figure was
+in-sample: the temperature was fit and scored on the same 1,000 examples.
+Re-checked 2026-12-02 on held-out VitaminC test (n = 55,197): ECE
+0.037 → 0.009 with the same T = 1.49, so the improvement holds out of sample. Must be re-run again
 any time `STANCE_CHECKPOINT` changes — `STANCE_TEMPERATURE` is specific to
 one model's confidence/accuracy relationship, not a property of the task.
 

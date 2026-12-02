@@ -1,73 +1,29 @@
 """
 Fit a softmax temperature (Guo et al. 2017) for the active stance checkpoint,
-so reported confidence tracks accuracy. Does not change predictions. Runs on
-CPU.
+so reported confidence tracks accuracy. Does not change predictions.
+
+The temperature is fit on one set and scored on a separate one: by default fit
+on 1,000 FEVER + VitaminC validation examples and scored on VitaminC test, the
+only labeled split the fine-tuned model never saw (see evaluate_stance.py).
+ECE on the fit set is reported too, but it is in-sample.
 
 Usage:
-    python -m backend.training.calibrate_temperature [--n-samples 1000]
+    python -m backend.training.calibrate_temperature [--device mps]
 
 Refit whenever STANCE_CHECKPOINT changes.
 """
 
 import argparse
+import json
 import logging
 
 import numpy as np
 import torch
 
-from backend.config import config
-from backend.models.stance_detector import StanceDetector, _LABEL_ALIASES
-from backend.training.train_stance import load_fever, load_vitaminc
+from backend.models.stance_detector import StanceDetector
+from backend.training.evaluate_stance import REPO, RESULTS_DIR, cached_logits
 
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-
-def _load_eval_set(n_samples: int, seed: int = 42) -> list[dict]:
-    """FEVER + VitaminC validation examples, in stance_detector's own schema."""
-    _, fever_val = load_fever()
-    _, vitaminc_val = load_vitaminc()
-    from datasets import concatenate_datasets
-
-    combined = concatenate_datasets([fever_val, vitaminc_val]).shuffle(seed=seed)
-    n = min(n_samples, len(combined))
-    return combined.select(range(n)).to_list()
-
-
-def _collect_logits(detector: StanceDetector, examples: list[dict], batch_size: int = 32):
-    """Single deterministic forward pass per example -- no MC dropout, no temperature."""
-    canonical_to_index = {v: k for k, v in detector.label_map.items()}
-    all_logits, all_targets = [], []
-
-    for start in range(0, len(examples), batch_size):
-        chunk = examples[start : start + batch_size]
-        premises = [ex["premise"][: config.MAX_PREMISE_CHARS] for ex in chunk]
-        hypotheses = [ex["hypothesis"] for ex in chunk]
-        targets = []
-        keep = []
-        for i, ex in enumerate(chunk):
-            label_str = {0: "REFUTES", 1: "NOT ENOUGH INFO", 2: "SUPPORTS"}[ex["label"]]
-            canonical = _LABEL_ALIASES[label_str.lower()]
-            if canonical not in canonical_to_index:
-                continue  # checkpoint doesn't expose this class (shouldn't happen)
-            targets.append(canonical_to_index[canonical])
-            keep.append(i)
-
-        inputs = detector.tokenizer(
-            [premises[i] for i in keep],
-            [hypotheses[i] for i in keep],
-            truncation=True,
-            max_length=512,
-            padding=True,
-            return_tensors="pt",
-        ).to(detector.device)
-
-        with torch.no_grad():
-            logits = detector.model(**inputs).logits
-        all_logits.append(logits.cpu())
-        all_targets.extend(targets)
-
-    return torch.cat(all_logits), torch.tensor(all_targets)
 
 
 def _fit_temperature(logits: torch.Tensor, targets: torch.Tensor) -> float:
@@ -104,37 +60,70 @@ def _expected_calibration_error(probs: np.ndarray, targets: np.ndarray, n_bins: 
     return float(ece)
 
 
+def _scores(logits: torch.Tensor, targets: torch.Tensor, temperature: float) -> dict:
+    scaled = logits / temperature
+    return {
+        "ece": _expected_calibration_error(torch.softmax(scaled, dim=-1).numpy(), targets.numpy()),
+        "nll": float(torch.nn.functional.cross_entropy(scaled, targets)),
+    }
+
+
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--n-samples", type=int, default=1000)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--fit-source", default="combined", choices=["fever", "vitaminc", "combined"])
+    parser.add_argument("--fit-split", default="validation", choices=["validation"])
+    parser.add_argument("--fit-n", type=int, default=1000)
+    parser.add_argument("--eval-source", default="vitaminc", choices=["fever", "vitaminc", "combined"])
+    parser.add_argument("--eval-split", default="test", choices=["validation", "test"])
+    parser.add_argument("--eval-n", type=int, default=None, help="default: the whole split")
+    parser.add_argument("--device", default=None, help="e.g. mps or cuda")
     args = parser.parse_args()
 
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    for noisy in ("httpx", "httpcore", "filelock"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    if (args.fit_source, args.fit_split, args.fit_n) == (args.eval_source, args.eval_split, args.eval_n):
+        parser.error("fit and eval sets are identical; the eval score would be in-sample")
+
     detector = StanceDetector()
-    logger.info(
-        "Calibrating checkpoint=%r (finetuned=%s)", detector.checkpoint, detector.is_finetuned
-    )
+    if args.device:
+        detector.model.to(args.device)
+        detector.device = args.device
+    logger.info("Calibrating checkpoint=%r (finetuned=%s)", detector.checkpoint, detector.is_finetuned)
 
-    examples = _load_eval_set(args.n_samples)
-    logger.info("Loaded %d held-out examples (FEVER + VitaminC validation)", len(examples))
+    fit_logits, fit_targets = cached_logits(detector, args.fit_source, args.fit_split, args.fit_n)
+    eval_logits, eval_targets = cached_logits(detector, args.eval_source, args.eval_split, args.eval_n)
 
-    logits, targets = _collect_logits(detector, examples)
-    probs_before = torch.softmax(logits, dim=-1).numpy()
-    ece_before = _expected_calibration_error(probs_before, targets.numpy())
+    temperature = _fit_temperature(fit_logits, fit_targets)
+    result = {
+        "checkpoint": detector.checkpoint,
+        "temperature": temperature,
+        "fit_set": {
+            "source": args.fit_source, "split": args.fit_split, "n": int(len(fit_targets)),
+            "before": _scores(fit_logits, fit_targets, 1.0),
+            "after": _scores(fit_logits, fit_targets, temperature),
+        },
+        "eval_set": {
+            "source": args.eval_source, "split": args.eval_split, "n": int(len(eval_targets)),
+            "accuracy": float((eval_logits.argmax(-1) == eval_targets).float().mean()),
+            "before": _scores(eval_logits, eval_targets, 1.0),
+            "after": _scores(eval_logits, eval_targets, temperature),
+        },
+    }
 
-    temperature = _fit_temperature(logits, targets)
-
-    probs_after = torch.softmax(logits / temperature, dim=-1).numpy()
-    ece_after = _expected_calibration_error(probs_after, targets.numpy())
-
-    accuracy = float((probs_before.argmax(axis=1) == targets.numpy()).mean())
-
-    print(f"\nCheckpoint:        {detector.checkpoint}")
-    print(f"Held-out examples: {len(examples)}")
-    print(f"Accuracy:          {accuracy:.4f}  (temperature scaling does not change this)")
-    print(f"ECE before:        {ece_before:.4f}")
-    print(f"ECE after:         {ece_after:.4f}")
-    print(f"\nTemperature = {temperature:.4f}")
+    f, e = result["fit_set"], result["eval_set"]
+    print(f"\nCheckpoint:   {detector.checkpoint}")
+    print(f"Temperature:  {temperature:.4f}  (fit on {f['source']}/{f['split']}, n={f['n']})")
+    print(f"Fit set ECE:  {f['before']['ece']:.4f} -> {f['after']['ece']:.4f}  (in-sample)")
+    print(f"Eval set ECE: {e['before']['ece']:.4f} -> {e['after']['ece']:.4f}  "
+          f"({e['source']}/{e['split']}, n={e['n']}, held out)")
     print(f"\nSet in .env: STANCE_TEMPERATURE={temperature:.4f}")
+
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    out = RESULTS_DIR / f"calibration_fit-{f['source']}-{f['split']}-n{args.fit_n or 'all'}_eval-{e['source']}-{e['split']}.json"
+    out.write_text(json.dumps(result, indent=2) + "\n")
+    logger.info("Wrote %s", out.relative_to(REPO))
 
 
 if __name__ == "__main__":
