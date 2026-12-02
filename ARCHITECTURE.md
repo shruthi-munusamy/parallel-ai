@@ -526,8 +526,18 @@ boundary rather than all of them; `T=1` to drop uncertainty entirely.
 ## 10. Evaluation status
 
 The stance detector has a real, measured accuracy number as of 2026-09-23:
-**86.9% accuracy, 0.838 macro F1** on 1000 held-out FEVER+VitaminC examples
-(REFUTES 0.870, NOT ENOUGH INFO 0.717, SUPPORTS 0.927), fine-tuned on
+**86.9% accuracy, 0.838 macro F1** on the FEVER+VitaminC validation set
+(REFUTES 0.870, NOT ENOUGH INFO 0.717, SUPPORTS 0.927). That is a *validation*
+score: the same 81,263 examples drove early stopping and checkpoint
+selection. (This section used to say "1000 held-out examples"; a 2026-12-02
+rescore of the full set gave 87.0% / 0.837, which matches, while the
+1,000-example slice gives 86.9% / 0.842, which does not.) The held-out number,
+measured 2026-12-02 with `backend/training/evaluate_stance.py`, is
+**90.7% accuracy, 0.873 macro F1 on VitaminC test** (n = 55,197; 95% CI
+90.5–91.0%), a split never used in training or selection. FEVER's test split
+is unlabeled, so there is no FEVER test number. Compare the test figure with
+VitaminC validation (89.6%, 0.858), not with the 86.9%, which includes the
+harder FEVER dev set (77.8%). The model was fine-tuned on
 Northeastern's Explorer SLURM cluster (Tesla V100), stopped early by
 `EarlyStoppingCallback` around epoch 1.2 of 3. On its own that is a
 classifier number, not an end-to-end one; the three pieces a defensible
@@ -580,7 +590,8 @@ Full details in `backend/training/train_stance.py`,
 ## 11. What would come next
 
 **Accuracy.** ~~Run the FEVER + VitaminC fine-tune.~~ Done 2026-09-23: 86.9%
-accuracy / 0.838 macro F1 on held-out FEVER+VitaminC — see §10. ~~End-to-end
+accuracy / 0.838 macro F1 on FEVER+VitaminC validation; 90.7% / 0.873 on the
+held-out VitaminC test split — see §10. ~~End-to-end
 verdict accuracy against published fact-checker rulings, which measures the
 whole pipeline rather than the classifier in isolation.~~ Done 2026-10-01 —
 see §12. First pass: 29% accuracy on claims the pipeline committed to (55/96;

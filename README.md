@@ -23,7 +23,8 @@ REFUTES  conf 0.79  cred 0.92  thelancet.com
 
 | | Result |
 |---|---|
-| Stance model accuracy, held-out FEVER + VitaminC (1,000 examples) | **86.9%** accuracy, **0.838** macro-F1 |
+| Stance model, FEVER + VitaminC **validation** (81,263 examples; also used for early stopping) | **86.9%** accuracy, **0.838** macro-F1 |
+| Stance model, VitaminC **test** (55,197 examples, never seen in training or checkpoint selection) | **90.7%** accuracy, **0.873** macro-F1 (VitaminC validation, for comparison: 89.6%, 0.858) |
 | Calibration (expected calibration error) | 0.049 → **0.021** after temperature scaling |
 | End-to-end accuracy on LIAR claims given a verdict (36 claims, rule-based query decomposition) | 27% → **63%** after fixing a prediction bias, with coverage 61% → 44% (measured Oct 1, 2026) |
 | Same 36 claims re-run Dec 1, 2026 | **42%** with the same code; **31%** after adding round-robin search merge and one vote per source, with coverage 81% ([details](ARCHITECTURE.md#122-december-re-run-the-63-did-not-hold-and-two-later-fixes-made-it-worse)) |
@@ -139,15 +140,18 @@ The zero-shot checkpoint measured 0.387 → 0.078 on the same test, so fine-tuni
 
 ## Measured performance
 
-**Stance model**, fine-tuned DeBERTa-v3-base, 1,000 held-out FEVER + VitaminC examples:
+**Stance model**, fine-tuned DeBERTa-v3-base:
 
-| Metric | Value |
-|---|---|
-| Accuracy | **86.9%** |
-| Macro-F1 | **0.838** |
-| F1, REFUTES | 0.870 |
-| F1, NOT ENOUGH INFO | 0.717 |
-| F1, SUPPORTS | 0.927 |
+| Metric | FEVER + VitaminC validation | VitaminC test (held out) |
+|---|---|---|
+| Examples | 81,263 | 55,197 |
+| Accuracy | **86.9%** | **90.7%** (95% CI 90.5–91.0) |
+| Macro-F1 | **0.838** | **0.873** |
+| F1, REFUTES | 0.870 | 0.900 |
+| F1, NOT ENOUGH INFO | 0.717 | 0.773 |
+| F1, SUPPORTS | 0.927 | 0.946 |
+
+The validation numbers are from the training run. That set also chose the checkpoint (early stopping on macro-F1), so it is a validation score, not a test score. Earlier versions of this README described it as "1,000 held-out examples", which was wrong; rescoring the full validation set locally gives 87.0% / 0.837, matching the training log within V100-vs-MPS rounding. The test column is VitaminC only: FEVER's test split (`pietrolesci/nli_fever`) has no labels. Because VitaminC is the easier of the two datasets for this model (89.6% on its validation split vs 77.8% on FEVER's), the test number is not a like-for-like replacement for the 86.9%; compare it with VitaminC validation, 89.6%. Reproduce with `python -m backend.training.evaluate_stance --source vitaminc --split test`. Results are in `data/stance_eval/`.
 
 Trained on Northeastern's Explorer SLURM cluster (Tesla V100). Early stopping ended training around epoch 1.2 of 3, when macro-F1 stopped improving.
 

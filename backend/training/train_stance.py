@@ -48,12 +48,14 @@ ID2LABEL = {v: k for k, v in LABEL2ID.items()}
 
 # ── Data loading ─────────────────────────────────────────────────────────────
 
-def load_fever():
+def load_fever(splits=("train", "dev")):
     """
     FEVER via pietrolesci/nli_fever (Parquet, gold evidence joined), since the
     original "fever" loading script no longer runs on datasets >= 3.0. Its
     premise/hypothesis fields are the reverse of NLI convention, so they are
-    swapped here.
+    swapped here. Its "test" split is unlabeled.
+
+    Returns one Dataset per requested split, in order.
     """
     logger.info("Loading FEVER dataset...")
     dataset = load_dataset("pietrolesci/nli_fever")
@@ -76,14 +78,16 @@ def load_fever():
                 processed.append(result)
         return Dataset.from_list(processed)
 
-    train = filter_and_map("train")
-    val   = filter_and_map("dev")
-    logger.info("FEVER: train %d, val %d", len(train), len(val))
-    return train, val
+    results = tuple(filter_and_map(split) for split in splits)
+    logger.info("FEVER: %s", ", ".join(f"{s} {len(d)}" for s, d in zip(splits, results)))
+    return results
 
 
-def load_vitaminc():
-    """VitaminC, already in (evidence, claim, label) form."""
+def load_vitaminc(splits=("train", "validation")):
+    """
+    VitaminC, already in (evidence, claim, label) form. Returns one Dataset per
+    requested split, in order. Its "test" split is labeled.
+    """
     logger.info("Loading VitaminC dataset...")
     dataset = load_dataset("tals/vitaminc")
 
@@ -105,10 +109,9 @@ def load_vitaminc():
                 processed.append(result)
         return Dataset.from_list(processed)
 
-    train = filter_and_map("train")
-    val   = filter_and_map("validation")
-    logger.info("VitaminC: train %d, val %d", len(train), len(val))
-    return train, val
+    results = tuple(filter_and_map(split) for split in splits)
+    logger.info("VitaminC: %s", ", ".join(f"{s} {len(d)}" for s, d in zip(splits, results)))
+    return results
 
 
 # ── Tokenization ─────────────────────────────────────────────────────────────
