@@ -802,7 +802,58 @@ Two findings, reported as measured and not tuned:
    of INSUFFICIENT. REFUTED claims called MIXED rose from 2 to 7, consistent
    with the round-robin merge pulling in more sources from opposite sides.
    Running the eval with each change alone would separate the two.
+   (Done 2026-12-02, §12.3: it did not reproduce this drop.)
 
 Per-claim results: `data/liar/eval_results_test_n40_seed0_dec2026_prefix.json`
 and `data/liar/eval_results_test_n40_seed0_dec2026_postfix.json`.
 
+### 12.3 Each fix alone (2026-12-02): the drop did not reproduce
+
+To find which change caused the §12.2 drop, the same 36 claims were run three
+ways at once on 2026-12-02, so the live web was the same for all three: `main`
+(neither fix), `main` plus the round-robin merge only, and `main` plus one vote
+per source only. Same settings as §12.2 (rule-based decomposition, live
+Tavily, `--n 40 --seed 0`).
+
+**The runs are incomplete.** The Tavily plan hit its usage limit near the end:
+the last 4 claims (5 for the merge-only run) got no search results and were
+forced to INSUFFICIENT. Every failed search falls on those claims, so the
+comparison below uses the 31 claims that all three runs searched in full
+(claims 32–36 dropped: ids 1873, 6370, 8533, 3987, 6577).
+
+| 31 claims, Dec 2 | main (no fixes) | round-robin merge only | one vote per source only |
+|---|---|---|---|
+| Correct | 4 | 5 | 8 |
+| Wrong | 10 | 11 | 13 |
+| Abstained | 17 | 15 | 10 |
+| Coverage | 45% | 52% | 68% |
+| Accuracy on directional | 28.6% (4/14) | 31.3% (5/16) | 38.1% (8/21) |
+
+For reference, the Dec 1 runs on the same 31 claims: same code 6 / 11 / 14
+(35.3%), both fixes 8 / 17 / 6 (32.0%).
+
+What this shows, and what it doesn't:
+
+1. **Neither fix lowered accuracy against a same-day baseline.** Each was
+   level with or above `main`. The Dec 1 result (both fixes below the
+   baseline) did not reproduce. The combined version was not re-run on Dec 2
+   because the search quota ran out.
+2. **One vote per source is what cuts abstentions**: 17 → 10 here, while the
+   merge alone moved them 17 → 15. On Dec 1 the two together cut them 14 → 6. Of the 9 claims whose verdict it
+   changed, 7 went from INSUFFICIENT to a verdict; 3 of those were right and
+   4 wrong. That fits the §12.2 mechanism (less neutral mass, so the 20%
+   floor fires less often). The merge's effect is indistinguishable from
+   noise.
+3. **Run-to-run noise is as large as the effects.** The same code changed its
+   verdict on 7 of 31 claims between Dec 1 and Dec 2, and `main` itself fell
+   from 6 to 4 correct. Each fix changed 9–11 verdicts. Differences of one to
+   three correct claims on 14–21 verdicts cannot separate a real effect from
+   web drift.
+
+Nothing was tuned on these claims; doing so would fit thresholds to the test
+set. Telling the fixes apart needs a larger claim set, and search results
+cached once and replayed for every variant so that only the code differs.
+
+Per-claim results: `data/liar/eval_results_test_n40_seed0_dec02_{main,fix3,fix4}.json`
+(fix3 = round-robin merge, fix4 = one vote per source; claims with
+`sources_analyzed: 0` are the quota failures).
