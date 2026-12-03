@@ -2,8 +2,9 @@
 From the repo root, before running backend/eval/eval_liar.py:
   curl -LO https://www.cs.ucsb.edu/~william/data/liar_dataset.zip
   unzip -o liar_dataset.zip '*.tsv' -d data/liar && rm liar_dataset.zip
-The committed eval_results_*.json files keep each claim's LIAR id and label
-but not its statement text; look a statement up by id in the TSVs.
+eval_liar.py writes each claim's LIAR id and label but not its statement
+text, and the committed eval_results_*.json files match; look a statement up
+by id in the TSVs.
 
 LIAR: A BENCHMARK DATASET FOR FAKE NEWS DETECTION
 

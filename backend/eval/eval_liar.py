@@ -8,6 +8,10 @@ LIAR labels map to verdicts symmetrically around "half-true":
   mostly-true, true      -> SUPPORTED
 UNCHECKABLE and INSUFFICIENT count as abstentions, not errors.
 
+Result rows carry the LIAR id and label but not the statement text: LIAR is
+research-use-only, and the results are committed to a public repo. Look a
+statement up by id in the TSVs.
+
 Each claim costs up to 6 Tavily searches. With --replay, none: searches and
 pages come from a cache recorded once by backend.eval.search_cache, so runs of
 different code see identical evidence.
@@ -90,7 +94,6 @@ async def run_eval(client: TestClient, claims: list[dict], max_sources: int) -> 
                 "id": c["id"],
                 "label": c["label"],
                 "expected_bucket": LABEL_TO_BUCKET[c["label"]],
-                "statement": c["statement"],
                 "verdict": body["verdict"],
                 "confidence": body["confidence"],
                 "sources_analyzed": body["sources_analyzed"],
@@ -103,7 +106,7 @@ async def run_eval(client: TestClient, claims: list[dict], max_sources: int) -> 
             result = {
                 "id": c["id"], "label": c["label"],
                 "expected_bucket": LABEL_TO_BUCKET[c["label"]],
-                "statement": c["statement"], "verdict": "ERROR", "error": str(e),
+                "verdict": "ERROR", "error": str(e),
             }
         elapsed = time.perf_counter() - start
         logger.info(
@@ -135,6 +138,10 @@ def summarize(results: list[dict]) -> dict:
         "confusion_matrix": {f"{exp}->{pred}": n for (exp, pred), n in confusion.items()},
         "estimated_tavily_searches": total * 6,
     }
+
+
+def write_results(out_path: Path, summary: dict, results: list[dict]) -> None:
+    out_path.write_text(json.dumps({"summary": summary, "results": results}, indent=2))
 
 
 def main():
@@ -192,7 +199,7 @@ def main():
     out_path = Path(args.out) if args.out else (
         LIAR_DIR / f"eval_results_{args.split}_n{args.n}_seed{args.seed}.json"
     )
-    out_path.write_text(json.dumps({"summary": summary, "results": results}, indent=2))
+    write_results(out_path, summary, results)
     logger.info("Wrote full results to %s", out_path)
 
     if misses:
