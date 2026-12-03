@@ -40,7 +40,7 @@ verdict.
     └─────────────────┬──────────────────┘
     ┌─────────────────▼──────────────────┐
     │ 2. SearchService                   │  asyncio.gather over sub-queries
-    │    Tavily, offline fallback        │  dedup by URL, first-seen order
+    │    Tavily, offline fallback        │  round-robin merge, dedup by URL
     └─────────────────┬──────────────────┘
     ┌─────────────────▼──────────────────┐
     │ 3. EvidenceRetriever               │  bounded-concurrency page fetch
@@ -124,9 +124,19 @@ quality.
 
 ## 4. Search
 
-Sub-queries run concurrently via `asyncio.gather` and merge by URL, preserving
-first-seen order. Sequential search would multiply the stage's latency by the
-number of sub-queries (~6×) for no benefit, since the queries are independent.
+Sub-queries run concurrently via `asyncio.gather`. Sequential search would
+multiply the stage's latency by the number of sub-queries (~6×) for no benefit,
+since the queries are independent.
+
+Results merge **round-robin**: each round takes every query's next result whose
+URL is not already in the list, and the caller then truncates to
+`max_sources`. An earlier version merged in first-seen order, so with 6 queries
+× 5 results cut to 10 sources, the literal claim and the first decomposed
+query filled every slot and the refutation-seeking queries ("... debunked",
+"... fact check") rarely contributed — undoing the point of decomposition.
+Round-robin gives each query one of the first six slots. It is type-agnostic,
+which matters because LLM-generated queries carry no supporting/refuting
+label. `test_search_many_gives_every_query_a_share` fails on the old merge.
 
 `TavilyClient.search` is synchronous. Calling it directly inside `async def`
 would stall the event loop for the whole round trip and serialize the very
@@ -325,7 +335,18 @@ confident verdict.
 
 ### 7.1 Credibility as a weight
 
-Per passage: `weight_i = stance_confidence_i × credibility_i`, summed per stance.
+Per source: `weight_i = stance_confidence_i × credibility_i × recency_i` (§7.4),
+summed per stance.
+
+**One vote per source.** Retrieval keeps up to `PASSAGES_PER_SOURCE` (3)
+passages per page, and an earlier version let each of them vote, so one page
+could count three times. `one_vote_per_source` groups passages by URL (the
+identifier search already deduplicates on) and keeps one: the strongest
+directional passage, or the strongest neutral one if none took a side, the
+same max rule that folds sentences into a passage (§6.3). Grouping by URL
+rather than domain keeps two different articles from one outlet as two
+sources. `test_source_with_three_passages_counts_once` gives MIXED under the
+old counting and REFUTED under the new.
 
 Most NLI fact-checkers gate on credibility instead ("drop below 0.5"). That
 discards signal and behaves erratically at the threshold. Weighting is strictly
@@ -505,11 +526,22 @@ boundary rather than all of them; `T=1` to drop uncertainty entirely.
 ## 10. Evaluation status
 
 The stance detector has a real, measured accuracy number as of 2026-09-23:
-**86.9% accuracy, 0.838 macro F1** on 1000 held-out FEVER+VitaminC examples
-(REFUTES 0.870, NOT ENOUGH INFO 0.717, SUPPORTS 0.927), fine-tuned on
+**86.9% accuracy, 0.838 macro F1** on the FEVER+VitaminC validation set
+(REFUTES 0.870, NOT ENOUGH INFO 0.717, SUPPORTS 0.927). That is a *validation*
+score: the same 81,263 examples drove early stopping and checkpoint
+selection. (This section used to say "1000 held-out examples"; a 2026-12-02
+rescore of the full set gave 87.0% / 0.837, which matches, while the
+1,000-example slice gives 86.9% / 0.842, which does not.) The held-out number,
+measured 2026-12-02 with `backend/training/evaluate_stance.py`, is
+**90.7% accuracy, 0.873 macro F1 on VitaminC test** (n = 55,197; 95% CI
+90.5–91.0%), a split never used in training or selection. FEVER's test split
+is unlabeled, so there is no FEVER test number. Compare the test figure with
+VitaminC validation (89.6%, 0.858), not with the 86.9%, which includes the
+harder FEVER dev set (77.8%). The model was fine-tuned on
 Northeastern's Explorer SLURM cluster (Tesla V100), stopped early by
-`EarlyStoppingCallback` around epoch 1.2 of 3. This satisfies (1) below. It
-is **not yet a defensible end-to-end benchmark number**, which requires:
+`EarlyStoppingCallback` around epoch 1.2 of 3. On its own that is a
+classifier number, not an end-to-end one; the three pieces a defensible
+benchmark needs are:
 
 1. ~~FEVER or VitaminC dev-set evaluation of the stance detector, per class.~~
    Done — see above.
@@ -517,9 +549,13 @@ is **not yet a defensible end-to-end benchmark number**, which requires:
    Also measured: the zero-shot fallback checkpoint scores 57.9% accuracy on
    the same held-out slice, so fine-tuning is a +29-point improvement, not
    noise.
-3. End-to-end verdict accuracy against published fact-checker rulings
+3. ~~End-to-end verdict accuracy against published fact-checker rulings
    (PolitiFact, Snopes), which measures the *pipeline*, not just the
-   classifier. **Not done.** The 8/10 in the README is still a regression
+   classifier.~~ Done 2026-10-01 against PolitiFact rulings via LIAR — see
+   §12. On a matched 36-claim subset, accuracy on directional verdicts went
+   27% → 63% after the §12.1 fix, at 44% coverage (measured 2026-10-01; n is
+   still modest). A December re-run did not reproduce it — see §12.2.
+   Separately, the 8/10 in the README is still a regression
    check on ten claims whose expected verdicts are the author's reading of
    the evidence, against a corpus the author wrote — it detects breakage, not
    accuracy, and should not be quoted as one.
@@ -554,7 +590,8 @@ Full details in `backend/training/train_stance.py`,
 ## 11. What would come next
 
 **Accuracy.** ~~Run the FEVER + VitaminC fine-tune.~~ Done 2026-09-23: 86.9%
-accuracy / 0.838 macro F1 on held-out FEVER+VitaminC — see §10. ~~End-to-end
+accuracy / 0.838 macro F1 on FEVER+VitaminC validation; 90.7% / 0.873 on the
+held-out VitaminC test split — see §10. ~~End-to-end
 verdict accuracy against published fact-checker rulings, which measures the
 whole pipeline rather than the classifier in isolation.~~ Done 2026-10-01 —
 see §12. First pass: 29% accuracy on claims the pipeline committed to (55/96;
@@ -562,7 +599,8 @@ rest `INSUFFICIENT`), with a specific, diagnosed SUPPORTED bias, not just
 noise. ~~Fix the diagnosed bias (retrieval ranks by claim-similarity only, so
 a fact-check's own ruling loses to a passage that merely restates the
 claim).~~ Done same day — see §12.1: accuracy on a matched 36-claim subset
-rose 27% → 63%, trading some coverage (61% → 44%) for it. Finishing the
+rose 27% → 63%, trading some coverage (61% → 44%) for it (2026-10-01; the
+December re-run in §12.2 got 42% with the same code). Finishing the
 classifier was the easy half; evaluating and then fixing the whole assembled
 system was the hard half, and neither step would have been possible without
 the other — the classifier-only benchmark could never have shown this bug,
@@ -573,7 +611,10 @@ validate the fix against.
 calibrated probability.~~ Done 2026-09-19 for the zero-shot fallback
 checkpoint, then redone 2026-09-23 against the fine-tuned checkpoint (ECE
 0.049 → 0.021 — better calibrated out of the box than the fallback model was
-even after scaling; see README's Calibration section). Must be re-run again
+even after scaling; see README's Calibration section). That figure was
+in-sample: the temperature was fit and scored on the same 1,000 examples.
+Re-checked 2026-12-02 on held-out VitaminC test (n = 55,197): ECE
+0.037 → 0.009 with the same T = 1.49, so the improvement holds out of sample. Must be re-run again
 any time `STANCE_CHECKPOINT` changes — `STANCE_TEMPERATURE` is specific to
 one model's confidence/accuracy relationship, not a property of the task.
 
@@ -724,3 +765,124 @@ the bias is fully solved.
 Full per-claim results, both runs: `data/liar/eval_results_test_n100_seed0.json`
 (before) and `data/liar/eval_results_test_n40_seed0_postfix.json` (after,
 same 36-claim prefix).
+
+### 12.2 December re-run: the 63% did not hold, and two later fixes made it worse
+
+On 2026-12-01 the same 36 claims (`--n 40 --seed 0`, IDs verified identical)
+were re-run twice, at the same time and under the same conditions: rule-based
+query decomposition as in October, live Tavily search, and page-fetch success
+of 69% and 70%. One run used the code exactly as it stood after §12.1. The
+other added two changes made to address design weaknesses: a round-robin
+search merge (§4) and one vote per source (§7.1).
+
+| | Oct 1, §12.1 code | Dec 1, same code | Dec 1, + round-robin + one vote per source |
+|---|---|---|---|
+| Correct | 10 | 8 | 9 |
+| Wrong | 6 | 11 | 20 |
+| Abstained (INSUFFICIENT) | 20 | 17 | 7 |
+| Coverage | 44% | 53% | 81% |
+| Accuracy on directional | 62.5% | 42.1% | 31.0% |
+
+Two findings, reported as measured and not tuned:
+
+1. **The October 63% does not reproduce with unchanged code.** The only
+   thing that changed between the first two columns is the live web: search
+   results and page contents are two months newer. On 16 to 19 directional
+   verdicts that swing is within what small samples allow (a 95% interval on
+   10/16 runs from about 39% to 82%), which is the point: the 27% → 63%
+   figure is one measurement from one day, not a stable property of the
+   system.
+2. **The two fixes lowered accuracy.** Against the same-day baseline, correct
+   verdicts went 8 → 9 and wrong ones 11 → 20, because the system stopped
+   abstaining: INSUFFICIENT fell from 17 to 7. The likely mechanism, not yet
+   isolated: one vote per source keeps a source's strongest *directional*
+   passage, so a page with one directional sentence and two neutral ones no
+   longer contributes neutral mass, the contested share clears the 20%
+   abstention floor more often, and borderline claims get a verdict instead
+   of INSUFFICIENT. REFUTED claims called MIXED rose from 2 to 7, consistent
+   with the round-robin merge pulling in more sources from opposite sides.
+   Running the eval with each change alone would separate the two.
+   (Done 2026-12-02, §12.3: it did not reproduce this drop.)
+
+Per-claim results: `data/liar/eval_results_test_n40_seed0_dec2026_prefix.json`
+and `data/liar/eval_results_test_n40_seed0_dec2026_postfix.json`.
+
+### 12.3 Each fix alone (2026-12-02): the drop did not reproduce
+
+To find which change caused the §12.2 drop, the same 36 claims were run three
+ways at once on 2026-12-02, so the live web was the same for all three: `main`
+(neither fix), `main` plus the round-robin merge only, and `main` plus one vote
+per source only. Same settings as §12.2 (rule-based decomposition, live
+Tavily, `--n 40 --seed 0`).
+
+**The runs are incomplete.** The Tavily plan hit its usage limit near the end:
+the last 4 claims (5 for the merge-only run) got no search results and were
+forced to INSUFFICIENT. Every failed search falls on those claims, so the
+comparison below uses the 31 claims that all three runs searched in full
+(claims 32–36 dropped: ids 1873, 6370, 8533, 3987, 6577).
+
+| 31 claims, Dec 2 | main (no fixes) | round-robin merge only | one vote per source only |
+|---|---|---|---|
+| Correct | 4 | 5 | 8 |
+| Wrong | 10 | 11 | 13 |
+| Abstained | 17 | 15 | 10 |
+| Coverage | 45% | 52% | 68% |
+| Accuracy on directional | 28.6% (4/14) | 31.3% (5/16) | 38.1% (8/21) |
+
+For reference, the Dec 1 runs on the same 31 claims: same code 6 / 11 / 14
+(35.3%), both fixes 8 / 17 / 6 (32.0%).
+
+What this shows, and what it doesn't:
+
+1. **Neither fix lowered accuracy against a same-day baseline.** Each was
+   level with or above `main`. The Dec 1 result (both fixes below the
+   baseline) did not reproduce. The combined version was not re-run on Dec 2
+   because the search quota ran out.
+2. **One vote per source is what cuts abstentions**: 17 → 10 here, while the
+   merge alone moved them 17 → 15. On Dec 1 the two together cut them 14 → 6. Of the 9 claims whose verdict it
+   changed, 7 went from INSUFFICIENT to a verdict; 3 of those were right and
+   4 wrong. That fits the §12.2 mechanism (less neutral mass, so the 20%
+   floor fires less often). The merge's effect is indistinguishable from
+   noise.
+3. **Run-to-run noise is as large as the effects.** The same code changed its
+   verdict on 7 of 31 claims between Dec 1 and Dec 2, and `main` itself fell
+   from 6 to 4 correct. Each fix changed 9–11 verdicts. Differences of one to
+   three correct claims on 14–21 verdicts cannot separate a real effect from
+   web drift.
+
+Nothing was tuned on these claims; doing so would fit thresholds to the test
+set. Telling the fixes apart needs a larger claim set, and search results
+cached once and replayed for every variant so that only the code differs.
+
+Per-claim results: `data/liar/eval_results_test_n40_seed0_dec02_{main,fix3,fix4}.json`
+(fix3 = round-robin merge, fix4 = one vote per source; claims with
+`sources_analyzed: 0` are the quota failures).
+
+### 12.4 Replayable runs: record search once, replay per variant
+
+`backend/eval/search_cache.py` separates the two things a live run mixes.
+`record` runs each claim's queries against Tavily once and downloads every
+page any query returned (not only the up-to-`max_sources` pages the current
+code keeps, so a variant that merges differently still finds its pages). It
+writes one gzipped JSON file per claim under `data/liar/search_cache/`
+(gitignored: it holds third-party page content). A claim whose searches fail
+is not written, so a quota cut-off leaves a resumable, never a silently
+partial, cache.
+
+`eval_liar --replay DIR` then patches only the network edges: the Tavily
+client inside `SearchService` and `EvidenceRetriever._fetch_page`. All
+pipeline code, including result normalization, merging and HTML stripping,
+runs unchanged. It also freezes the clock recency weighting reads to the
+recording time. A cache miss is never filled from the web: it is counted, and
+the run exits non-zero. Variants are run from worktrees of `main` with the
+two eval files (`search_cache.py`, `eval_liar.py`) copied in.
+
+Checked before any credits were spent, with synthetic caches: the same code
+replayed twice gives identical per-claim results; main, round-robin merge
+only and one vote per source only all replay with zero misses and produce
+different verdicts from the same evidence; removing one claim's pages makes
+the run fail. All three variants send the same 216 queries for the 36
+claims (the decomposer, `run_pipeline` and `SearchService.search` are
+byte-identical across them), so one recording, 216 basic-depth searches,
+serves every variant.
+

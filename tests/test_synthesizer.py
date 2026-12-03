@@ -47,6 +47,49 @@ class TestCredibilityWeighting:
         assert result["verdict"] == "REFUTED"
 
 
+class TestOneVotePerSource:
+    async def test_source_with_three_passages_counts_once(self, synthesizer):
+        """
+        Regression test. The retriever returns up to 3 passages per page, and
+        each used to vote. Here a weak page appears three times: counted three
+        times it reaches 1.2 support mass against 0.874 refute (MIXED);
+        counted once it is 0.4 against 0.874 (REFUTED).
+        """
+        blog = "https://blog.example/post"
+        evidence = [make_passage("SUPPORTS", 0.80, 0.50, url=blog) for _ in range(3)]
+        evidence.append(make_passage("REFUTES", 0.95, 0.92, url="https://journal.example/paper"))
+        result = await synthesizer.synthesize("test claim", evidence)
+        assert result["verdict"] == "REFUTED"
+        assert result["support_ratio"] == pytest.approx(0.40 / (0.40 + 0.95 * 0.92))
+        assert "1 source(s) support, 1 refute" in result["summary"]
+
+    async def test_source_votes_with_its_strongest_directional_passage(self, synthesizer):
+        page = "https://news.example/story"
+        evidence = [
+            make_passage("NEUTRAL", 0.99, 0.75, url=page),
+            make_passage("SUPPORTS", 0.60, 0.75, url=page),
+            make_passage("REFUTES", 0.80, 0.75, url=page),
+        ]
+        result = await synthesizer.synthesize("test claim", evidence)
+        assert result["refute_ratio"] == 1.0
+        assert result["verdict"] == "REFUTED"
+
+    async def test_all_neutral_source_votes_neutral(self, synthesizer):
+        page = "https://ref.example/a"
+        evidence = [make_passage("NEUTRAL", c, 0.9, url=page) for c in (0.5, 0.9)]
+        result = await synthesizer.synthesize("test claim", evidence)
+        assert result["neutral_ratio"] == 1.0
+        assert result["verdict"] == "INSUFFICIENT"
+
+    async def test_passages_without_url_are_not_merged(self, synthesizer):
+        evidence = [make_passage("SUPPORTS", 0.9, 0.9) for _ in range(2)]
+        for e in evidence:
+            e["source_url"] = ""
+        evidence.append(make_passage("REFUTES", 0.9, 0.9, url="https://other.example/x"))
+        result = await synthesizer.synthesize("test claim", evidence)
+        assert result["support_ratio"] == pytest.approx(2 / 3)
+
+
 class TestRatios:
     async def test_ratios_sum_to_one(self, synthesizer):
         """

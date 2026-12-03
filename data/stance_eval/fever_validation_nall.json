@@ -1,0 +1,43 @@
+{
+  "checkpoint": "./checkpoints/stance_deberta",
+  "finetuned": true,
+  "source": "fever",
+  "split": "validation",
+  "seed": 42,
+  "n": 18209,
+  "accuracy": 0.7780218573233016,
+  "accuracy_95ci": [
+    0.7719273607833196,
+    0.7839990686213044
+  ],
+  "macro_f1": 0.7719332796119812,
+  "f1_per_class": {
+    "REFUTES": 0.7917049920561919,
+    "NEUTRAL": 0.6727505019164081,
+    "SUPPORTS": 0.8513443448633434
+  },
+  "confusion_matrix": {
+    "labels": [
+      "REFUTES",
+      "NEUTRAL",
+      "SUPPORTS"
+    ],
+    "rows_true_cols_pred": [
+      [
+        4734,
+        1250,
+        279
+      ],
+      [
+        785,
+        3686,
+        1082
+      ],
+      [
+        177,
+        469,
+        5747
+      ]
+    ]
+  }
+}

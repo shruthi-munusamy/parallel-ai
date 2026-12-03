@@ -1,0 +1,31 @@
+{
+  "checkpoint": "./checkpoints/stance_deberta",
+  "temperature": 1.4899566173553467,
+  "fit_set": {
+    "source": "combined",
+    "split": "validation",
+    "n": 1000,
+    "before": {
+      "ece": 0.048951831102371224,
+      "nll": 0.4117063581943512
+    },
+    "after": {
+      "ece": 0.021252187311649316,
+      "nll": 0.37260106205940247
+    }
+  },
+  "eval_set": {
+    "source": "vitaminc",
+    "split": "test",
+    "n": 55197,
+    "accuracy": 0.9072957038879395,
+    "before": {
+      "ece": 0.03679839213658932,
+      "nll": 0.2859868109226227
+    },
+    "after": {
+      "ece": 0.009240034936547629,
+      "nll": 0.26602667570114136
+    }
+  }
+}

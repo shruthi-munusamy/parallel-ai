@@ -7,6 +7,7 @@ touches the network (search, page fetching) is stubbed, so the suite is
 deterministic and runs offline with no API keys.
 """
 
+import itertools
 import json
 import pathlib
 import sys
@@ -45,17 +46,23 @@ def synthesizer() -> EvidenceSynthesizer:
     return EvidenceSynthesizer()
 
 
+_source_ids = itertools.count()
+
+
 def make_passage(
     stance: str = "SUPPORTS",
     confidence: float = 0.9,
     credibility: float = 0.9,
     uncertainty: float = 0.05,
-    url: str = "https://example.com/a",
+    url: str | None = None,
     date: str | None = None,
 ) -> dict:
-    """Builds a synthesized passage so synthesizer tests need no model."""
+    """
+    Builds a synthesized passage so synthesizer tests need no model. Each call
+    is a distinct source unless `url` is given, since sources vote once each.
+    """
     return {
-        "source_url": url,
+        "source_url": url or f"https://example.com/source-{next(_source_ids)}",
         "source_title": "Test source",
         "text": "Test passage body.",
         "excerpt": "Test passage body.",

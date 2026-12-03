@@ -17,3 +17,5 @@ CLAUDE.local.md
 
 # LIAR is research-use-only; download it instead (see data/liar/README)
 data/liar/*.tsv
+# Recorded search results and downloaded pages (third-party content)
+data/liar/search_cache/
