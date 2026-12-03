@@ -285,7 +285,7 @@ All settings are defined in `backend/config.py` and can be overridden in `.env`.
 `backend/training/train_stance.py` fine-tunes DeBERTa-v3 on FEVER + VitaminC. VitaminC is included because it trains the model on minimal edits such as *"aspirin reduces fever"* vs. *"aspirin does not reduce fever"*, which are the most common failure mode for NLI models in real fact-checking. Case 7 in `data/test_cases.json` tests this failure mode.
 
 ```bash
-pip install datasets accelerate sentencepiece protobuf
+pip install accelerate sentencepiece protobuf
 python -m backend.training.train_stance
 ```
 
