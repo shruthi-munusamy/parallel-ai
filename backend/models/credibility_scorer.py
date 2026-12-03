@@ -110,15 +110,27 @@ def _load_cred1() -> dict[str, float]:
 @functools.lru_cache(maxsize=1)
 def _load_rsp() -> dict[str, float]:
     """
-    domain -> score from WP:RSP status (RSP_STATUS_SCORES), extracted from the
-    list's wikitext. A missing or corrupt file yields {}.
+    domain -> score, computed from each entry's WP:RSP status through
+    RSP_STATUS_SCORES so that table is the one source of truth. The file's
+    precomputed "s" field is ignored. An entry with an unknown status is
+    skipped and logged. A missing or corrupt file yields {}.
     """
     try:
         raw = json.loads(RSP_PATH.read_text())
-        return {domain: float(entry["s"]) for domain, entry in raw.items()}
     except Exception as e:
         logger.warning("WP:RSP dataset failed to load from %s: %s", RSP_PATH, e)
         return {}
+
+    scores, unknown = {}, set()
+    for domain, entry in raw.items():
+        status = entry.get("status") if isinstance(entry, dict) else None
+        if status in RSP_STATUS_SCORES:
+            scores[domain] = RSP_STATUS_SCORES[status]
+        else:
+            unknown.add(status)
+    if unknown:
+        logger.warning("WP:RSP: skipped entries with unknown status %s", sorted(map(str, unknown)))
+    return scores
 
 
 def _lookup_by_suffix(mapping: dict[str, float], host: str) -> float | None:

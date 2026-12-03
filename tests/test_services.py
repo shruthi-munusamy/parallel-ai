@@ -5,9 +5,11 @@ None of these load model weights, so this module runs in well under a second.
 """
 
 import asyncio
+import json
 
 import pytest
 
+from backend.models import credibility_scorer as credibility_scorer_module
 from backend.models.credibility_scorer import SCORES
 from backend.models.query_decomposer import QueryDecomposer, _parse_json_array
 from backend.services.cache_service import CacheService
@@ -155,6 +157,44 @@ class TestRspIntegration:
     def test_dataset_loaded_with_real_domain_count(self, credibility_scorer):
         """Loose sanity bound -- the live page is edited continuously, so an exact count would be brittle."""
         assert len(credibility_scorer._rsp) > 500
+
+    def test_scores_computed_from_status_match_every_stored_score(self):
+        """
+        Scores now come from RSP_STATUS_SCORES via each entry's status. They
+        must equal the "s" values stored in the dataset for all 748 domains,
+        so switching the source of truth changed no score.
+        """
+        stored = json.loads(credibility_scorer_module.RSP_PATH.read_text())
+        computed = credibility_scorer_module._load_rsp()
+        assert len(stored) == 748
+        assert set(computed) == set(stored)
+        mismatches = {d: (computed[d], e["s"]) for d, e in stored.items() if computed[d] != e["s"]}
+        assert mismatches == {}
+
+    def test_status_table_is_the_source_of_truth(self, monkeypatch):
+        """Editing RSP_STATUS_SCORES changes the loaded score; the stored "s" is not used."""
+        monkeypatch.setitem(credibility_scorer_module.RSP_STATUS_SCORES, "blacklisted", 0.01)
+        credibility_scorer_module._load_rsp.cache_clear()
+        try:
+            rsp = credibility_scorer_module._load_rsp()
+            stored = json.loads(credibility_scorer_module.RSP_PATH.read_text())
+            blacklisted = [d for d, e in stored.items() if e["status"] == "blacklisted"]
+            assert blacklisted and all(rsp[d] == 0.01 for d in blacklisted)
+        finally:
+            credibility_scorer_module._load_rsp.cache_clear()
+
+    def test_unknown_status_is_skipped(self, monkeypatch, tmp_path):
+        path = tmp_path / "rsp.json"
+        path.write_text(json.dumps({
+            "good.example": {"status": "generally_reliable", "s": 0.75},
+            "odd.example": {"status": "something_new", "s": 0.5},
+        }))
+        monkeypatch.setattr(credibility_scorer_module, "RSP_PATH", path)
+        credibility_scorer_module._load_rsp.cache_clear()
+        try:
+            assert credibility_scorer_module._load_rsp() == {"good.example": 0.75}
+        finally:
+            credibility_scorer_module._load_rsp.cache_clear()
 
 
 class TestCacheService:
