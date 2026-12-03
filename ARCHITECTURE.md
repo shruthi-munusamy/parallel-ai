@@ -857,3 +857,32 @@ cached once and replayed for every variant so that only the code differs.
 Per-claim results: `data/liar/eval_results_test_n40_seed0_dec02_{main,fix3,fix4}.json`
 (fix3 = round-robin merge, fix4 = one vote per source; claims with
 `sources_analyzed: 0` are the quota failures).
+
+### 12.4 Replayable runs: record search once, replay per variant
+
+`backend/eval/search_cache.py` separates the two things a live run mixes.
+`record` runs each claim's queries against Tavily once and downloads every
+page any query returned (not only the up-to-`max_sources` pages the current
+code keeps, so a variant that merges differently still finds its pages). It
+writes one gzipped JSON file per claim under `data/liar/search_cache/`
+(gitignored: it holds third-party page content). A claim whose searches fail
+is not written, so a quota cut-off leaves a resumable, never a silently
+partial, cache.
+
+`eval_liar --replay DIR` then patches only the network edges: the Tavily
+client inside `SearchService` and `EvidenceRetriever._fetch_page`. All
+pipeline code, including result normalization, merging and HTML stripping,
+runs unchanged. It also freezes the clock recency weighting reads to the
+recording time. A cache miss is never filled from the web: it is counted, and
+the run exits non-zero. Variants are run from worktrees of `main` with the
+two eval files (`search_cache.py`, `eval_liar.py`) copied in.
+
+Checked before any credits were spent, with synthetic caches: the same code
+replayed twice gives identical per-claim results; main, round-robin merge
+only and one vote per source only all replay with zero misses and produce
+different verdicts from the same evidence; removing one claim's pages makes
+the run fail. All three variants send the same 216 queries for the 36
+claims (the decomposer, `run_pipeline` and `SearchService.search` are
+byte-identical across them), so one recording, 216 basic-depth searches,
+serves every variant.
+

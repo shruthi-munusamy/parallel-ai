@@ -8,7 +8,9 @@ LIAR labels map to verdicts symmetrically around "half-true":
   mostly-true, true      -> SUPPORTED
 UNCHECKABLE and INSUFFICIENT count as abstentions, not errors.
 
-Each claim costs up to 6 Tavily searches.
+Each claim costs up to 6 Tavily searches. With --replay, none: searches and
+pages come from a cache recorded once by backend.eval.search_cache, so runs of
+different code see identical evidence.
 """
 
 import argparse
@@ -142,15 +144,27 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-sources", type=int, default=5)
     parser.add_argument("--out", default=None, help="path to write raw per-claim results JSON")
+    parser.add_argument("--replay", default=None, metavar="CACHE_DIR",
+                        help="serve searches and pages from a recorded cache instead of the live web")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+    misses = None
+    if args.replay:
+        from backend.eval.search_cache import install_replay, load_cache
+        misses = install_replay(Path(args.replay))
 
     # Deferred so argparse and logging are set up before the app loads models.
     from backend.main import app
 
     claims = load_liar_split(args.split)
     sample = stratified_sample(claims, args.n, args.seed)
+    if args.replay:
+        cached = load_cache(Path(args.replay))["claims"]
+        missing = [c["id"] for c in sample if c["id"] not in cached]
+        if missing:
+            raise SystemExit(f"{len(missing)} sampled claims are not in the cache, e.g. {missing[:3]}")
     logger.info(
         "Sampled %d/%d claims from %s split (seed=%d)",
         len(sample), len(claims), args.split, args.seed,
@@ -158,7 +172,7 @@ def main():
 
     with TestClient(app) as client:
         health = client.get("/health").json()
-        if not health.get("live_search"):
+        if not health.get("live_search") and not args.replay:
             logger.warning(
                 "Pipeline appears to be running on the MOCK search corpus, not "
                 "live Tavily -- this eval is meaningless without live search. "
@@ -167,6 +181,12 @@ def main():
         results = asyncio.run(run_eval(client, sample, args.max_sources))
 
     summary = summarize(results)
+    if args.replay:
+        summary["replay"] = {
+            "cache": str(args.replay),
+            "search_misses": len(misses.searches),
+            "page_misses": len(misses.pages),
+        }
     print(json.dumps(summary, indent=2))
 
     out_path = Path(args.out) if args.out else (
@@ -174,6 +194,14 @@ def main():
     )
     out_path.write_text(json.dumps({"summary": summary, "results": results}, indent=2))
     logger.info("Wrote full results to %s", out_path)
+
+    if misses:
+        logger.error(
+            "Cache misses: %d searches, %d pages. This run did not see the recorded "
+            "evidence and is not comparable. First misses: %s",
+            len(misses.searches), len(misses.pages), (misses.searches + misses.pages)[:3],
+        )
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
