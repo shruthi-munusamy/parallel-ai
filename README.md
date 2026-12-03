@@ -336,6 +336,11 @@ demo_script.py                scored report over the curated claims
 - **The cache is per-process.** Running multiple workers would require a shared store such as Redis. The cache's async interface is designed to support that replacement.
 - **Small end-to-end test sets.** The LIAR evaluation covers 36 claims and the demo set covers 10, so the end-to-end numbers are indicative rather than conclusive. A stronger benchmark would use a larger set of published fact-checker rulings.
 
+## Next steps
+
+- **Replayable LIAR evaluation: built and tested.** `backend/eval/search_cache.py` records each claim's searches and every page those searches return, once. `eval_liar --replay` then runs any version of the code against exactly that evidence, so web drift no longer mixes with code changes. It was tested without spending search credits: replaying the same code twice gives identical results, all three code variants replay with no cache misses, and a missing page makes the run fail instead of falling back to the live web. See [ARCHITECTURE.md §12.4](ARCHITECTURE.md#124-replayable-runs-record-search-once-replay-per-variant).
+- **Larger cached comparison: planned for January 2027**, after the search API's monthly credit reset. The plan is 150 LIAR test claims sampled the same way as the original 36 (`--n 150 --seed 0`: 25 per label; the original 36 are a subset). That is 900 basic searches, leaving 100 of the month's 1,000 credits in reserve. Main, round-robin merge only, one vote per source only, and both fixes will then be replayed on identical evidence. That comparison will decide whether the two December fixes are kept. Until then they stay on a branch.
+
 ## Credits
 
 - Domain credibility data from [CRED-1](https://github.com/aloth/cred-1) by Alexander Loth (CC BY 4.0), built from OpenSources.co (CC BY 4.0) by Melissa Zimdars et al. and the Iffy.news Index (MIT).
