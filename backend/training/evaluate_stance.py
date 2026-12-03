@@ -24,7 +24,6 @@ import logging
 import math
 from pathlib import Path
 
-import numpy as np
 import torch
 from sklearn.metrics import confusion_matrix, f1_score
 

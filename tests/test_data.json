@@ -40,19 +40,5 @@
     {"url": "https://en.wikipedia.org/wiki/Fact", "tier": "neutral"},
     {"url": "https://www.reddit.com/r/science/comments/x", "tier": "low"},
     {"url": "https://some-random-blog.xyz/post", "tier": "unknown"}
-  ],
-  "search_results": [
-    {
-      "url": "https://www.cdc.gov/mock/a",
-      "title": "CDC statement",
-      "snippet": "Multiple large-scale studies have found no link between vaccines and autism spectrum disorder.",
-      "date": "2024-02-14"
-    },
-    {
-      "url": "https://www.naturalhealthtruth.mock/b",
-      "title": "Alternative view",
-      "snippet": "Vaccines cause autism in genetically vulnerable children, according to independent researchers.",
-      "date": "2023-11-19"
-    }
   ]
 }

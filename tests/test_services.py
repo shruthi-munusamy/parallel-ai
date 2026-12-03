@@ -8,7 +8,7 @@ import asyncio
 
 import pytest
 
-from backend.models.credibility_scorer import SCORES, CredibilityScorer
+from backend.models.credibility_scorer import SCORES
 from backend.models.query_decomposer import QueryDecomposer, _parse_json_array
 from backend.services.cache_service import CacheService
 from backend.services.mock_corpus import search_mock_corpus
